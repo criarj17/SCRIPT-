@@ -1,0 +1,851 @@
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+
+local Window = Rayfield:CreateWindow({
+   Name = "🗽RECEBA🗽",
+   LoadingTitle = "Carregando Menu",
+   LoadingSubtitle = "Por Nino"
+})
+
+-- ─── ABAS COM ÍCONES ───
+local TorsoTab = Window:CreateTab("🧍 Torço", 4483362458)
+local PlayersTab = Window:CreateTab("👥 Jogadores", 4483362458)
+local EspTab = Window:CreateTab("👁️ Visual (ESP)", 4483362458)
+local DestructTab = Window:CreateTab("🔨 Destruição", 4483362458)
+local UtilsTab = Window:CreateTab("⚙️ Utilidades", 4483362458)
+
+-- Alterado para nil para não modificar o tamanho ao iniciar o script
+local currentSize = nil 
+local currentTransparency = 0
+local LocalPlayer = game.Players.LocalPlayer
+local instantInteractEnabled = true
+local currentWalkSpeed = 16
+
+-- Tabelas de controle inteligente
+local activePlayers = {}
+local originalSizes = {}
+local selectedPlayers = {}
+local originalPromptDurations = {}
+
+-- Tabelas do sistema de destruição local
+local deletedObjects = {}
+local toolConexaoMouse = nil
+local highlightDeletar = nil
+
+-- Tabela de controle do sistema de ESP
+local espHighlights = {}
+local espEnabled = false
+local espColor = Color3.fromRGB(0, 255, 0) -- Verde padrão
+
+-- Interface do Botão Flutuante para Restaurar Itens Deletados
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "NinoRestoreGui"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local BotaoDesfazer = Instance.new("TextButton")
+BotaoDesfazer.Name = "BotaoDesfazer"
+BotaoDesfazer.Size = UDim2.new(0, 50, 0, 50)
+BotaoDesfazer.Position = UDim2.new(0, 30, 1, -100)
+BotaoDesfazer.BackgroundColor3 = Color3.fromRGB(10, 30, 80)
+BotaoDesfazer.Text = "↩️"
+BotaoDesfazer.TextColor3 = Color3.fromRGB(255, 255, 255)
+BotaoDesfazer.TextSize = 24
+BotaoDesfazer.Font = Enum.Font.SourceSansBold
+BotaoDesfazer.Visible = false
+
+local UICorner = Instance.new("UICorner")
+UICorner.CornerRadius = UDim.new(1, 0)
+UICorner.Parent = BotaoDesfazer
+BotaoDesfazer.Parent = ScreenGui
+
+local function restaurarUltimoDeletado()
+   if #deletedObjects > 0 then
+      local ultimo = table.remove(deletedObjects, #deletedObjects)
+      if ultimo and ultimo.Inst and ultimo.ParentObj then
+         ultimo.Inst.Parent = ultimo.ParentObj
+      end
+   end
+   if #deletedObjects == 0 then
+      BotaoDesfazer.Visible = false
+   end
+end
+
+BotaoDesfazer.MouseButton1Click:Connect(restaurarUltimoDeletado)
+
+local function ehChao(part)
+   if not part or not part:IsA("BasePart") then return true end
+   local nome = string.lower(part.Name)
+   if string.find(nome, "baseplate") or string.find(nome, "floor") or string.find(nome, "chao") or string.find(nome, "ground") or string.find(nome, "terrain") then
+      return true
+   end
+   if part.Size.Y <= 2 and (part.Size.X >= 50 or part.Size.Z >= 50) then
+      return true
+   end
+   return false
+end
+
+local function resetarTorso(character, player)
+   if not character then return end
+   for _, part in ipairs(character:GetChildren()) do
+      if part:IsA("BasePart") then
+         part.CanCollide = true
+         if part.Name == "UpperTorso" or part.Name == "Torso" then
+            part.Size = originalSizes[player.Name] or Vector3.new(2, 2, 1)
+            part.Transparency = 0
+            part.Massless = false
+         end
+      end
+   end
+end
+
+local function aplicarNoTorso(character, player)
+   if not character or player == LocalPlayer then return end
+   
+   local torso = character:WaitForChild("UpperTorso", 5) or character:WaitForChild("Torso", 5)
+       
+   if torso then
+      if not originalSizes[player.Name] then
+         originalSizes[player.Name] = torso.Size
+      end
+
+      if activePlayers[player.Name] == false or currentSize == nil then
+         resetarTorso(character, player)
+         return
+      end
+
+      torso.Size = Vector3.new(currentSize, currentSize, currentSize)
+      torso.Transparency = currentTransparency
+      torso.Massless = true 
+   end
+end
+
+-- Sistema de ESP Inteligente (Contorno + Barra de Vida Fina/Estável)
+local function aplicarESP(player)
+   if player == LocalPlayer then return end
+   
+   local function adicionarHighlight(character)
+      if not character then return end
+      
+      if espHighlights[player.Name] then
+         if espHighlights[player.Name].Highlight then espHighlights[player.Name].Highlight:Destroy() end
+         if espHighlights[player.Name].Billboard then espHighlights[player.Name].Billboard:Destroy() end
+      end
+      
+      -- Contorno (Highlight)
+      local hl = Instance.new("Highlight")
+      hl.Name = "EspNino_" .. player.Name
+      hl.FillTransparency = 1
+      hl.OutlineColor = espColor
+      hl.OutlineTransparency = 0
+      hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+      hl.Adornee = character
+      hl.Enabled = espEnabled
+      hl.Parent = game:GetService("CoreGui")
+      
+      -- Barra de Vida (BillboardGui com tamanho proporcional em Scale para não engrossar de longe)
+      local humanoid = character:WaitForChild("Humanoid", 5)
+      local hrp = character:WaitForChild("HumanoidRootPart", 5)
+      local bbG = nil
+      
+      if hrp and humanoid then
+         bbG = Instance.new("BillboardGui")
+         bbG.Name = "HealthEsp_" .. player.Name
+         bbG.Adornee = hrp
+         bbG.Size = UDim2.new(0.15, 0, 4.5, 0) 
+         bbG.StudsOffset = Vector3.new(-2.2, 0, 0) 
+         bbG.AlwaysOnTop = true
+         bbG.Enabled = espEnabled
+         bbG.Parent = game:GetService("CoreGui")
+         
+         -- Fundo Preto da barra
+         local bg = Instance.new("Frame")
+         bg.Size = UDim2.new(1, 0, 1, 0)
+         bg.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+         bg.BorderSizePixel = 0
+         bg.Parent = bbG
+         
+         -- Frame Verde da Vida
+         local healthBar = Instance.new("Frame")
+         healthBar.Size = UDim2.new(1, 0, humanoid.Health / humanoid.MaxHealth, 0)
+         healthBar.Position = UDim2.new(0, 0, 1 - (humanoid.Health / humanoid.MaxHealth), 0)
+         healthBar.BackgroundColor3 = Color3.fromRGB(0, 255, 0)
+         healthBar.BorderSizePixel = 0
+         healthBar.Parent = bg
+         
+         humanoid.HealthChanged:Connect(function(novaVida)
+            local pct = math.clamp(novaVida / humanoid.MaxHealth, 0, 1)
+            healthBar.Size = UDim2.new(1, 0, pct, 0)
+            healthBar.Position = UDim2.new(0, 0, 1 - pct, 0)
+         end)
+      end
+      
+      espHighlights[player.Name] = {Highlight = hl, Billboard = bbG}
+   end
+   
+   if player.Character then
+      adicionarHighlight(player.Character)
+   end
+   
+   player.CharacterAdded:Connect(function(char)
+      task.wait(0.5)
+      adicionarHighlight(char)
+   end)
+end
+
+-- Gerenciador passivo de colisões
+game:GetService("RunService").Stepped:Connect(function()
+   for _, player in ipairs(game.Players:GetPlayers()) do
+      if player ~= LocalPlayer and activePlayers[player.Name] ~= false then
+         local character = player.Character
+         if character then
+            for _, part in ipairs(character:GetChildren()) do
+               if part:IsA("BasePart") and part.CanCollide == true then
+                  part.CanCollide = false
+                end
+            end
+         end
+      end
+   end
+end)
+
+LocalPlayer.CharacterAdded:Connect(function(character)
+   local hum = character:WaitForChild("Humanoid", 5)
+   if hum then
+      hum.WalkSpeed = currentWalkSpeed
+   end
+end)
+
+local function obterNomesDosJogadores()
+   local lista = {}
+   for _, p in ipairs(game.Players:GetPlayers()) do
+      if p ~= LocalPlayer then
+         table.insert(lista, p.Name)
+      end
+   end
+   return lista
+end
+
+local function configurarJogador(player)
+   if player == LocalPlayer then return end
+   
+   if activePlayers[player.Name] == nil then
+      activePlayers[player.Name] = true
+   end
+   
+   local function monitorarHumanoid(character)
+      local humanoid = character:WaitForChild("Humanoid", 5)
+      if humanoid then
+         humanoid.Died:Connect(function()
+            resetarTorso(character, player)
+         end)
+      end
+   end
+
+   if player.Character then
+      aplicarNoTorso(player.Character, player)
+      monitorarHumanoid(player.Character)
+   end
+   
+   player.CharacterAdded:Connect(function(character)
+      task.wait(0.5)
+      aplicarNoTorso(character, player)
+      monitorarHumanoid(character)
+   end)
+   
+   aplicarESP(player)
+end
+
+for _, player in ipairs(game.Players:GetPlayers()) do
+   configurarJogador(player)
+end
+
+local PlayerDropdown
+
+game.Players.PlayerAdded:Connect(function(player)
+   configurarJogador(player)
+   if PlayerDropdown then
+      PlayerDropdown:Refresh(obterNomesDosJogadores(), true)
+   end
+end)
+
+game.Players.PlayerRemoving:Connect(function(player)
+   activePlayers[player.Name] = nil
+   originalSizes[player.Name] = nil
+   if espHighlights[player.Name] then
+      if espHighlights[player.Name].Highlight then espHighlights[player.Name].Highlight:Destroy() end
+      if espHighlights[player.Name].Billboard then espHighlights[player.Name].Billboard:Destroy() end
+      espHighlights[player.Name] = nil
+   end
+   if PlayerDropdown then
+      PlayerDropdown:Refresh(obterNomesDosJogadores(), true)
+   end
+end)
+
+-- ─── NOVA FUNÇÃO: SILENT AIM INTEGRADO ───
+local function executarSilentAim()
+   if not game:IsLoaded() then 
+       game.Loaded:Wait()
+   end
+
+   if not syn or not protectgui then
+       getgenv().protectgui = function() end
+   end
+
+   local SilentAimSettings = {
+       Enabled = false,
+       ClassName = "Universal Silent Aim - Averiias, Stefanuk12, xaxa",
+       ToggleKey = "RightAlt",
+       TeamCheck = false,
+       VisibleCheck = false, 
+       TargetPart = "HumanoidRootPart",
+       SilentAimMethod = "Raycast",
+       FOVRadius = 130,
+       FOVVisible = false,
+       ShowSilentAimTarget = false, 
+       MouseHitPrediction = false,
+       MouseHitPredictionAmount = 0.165,
+       HitChance = 100
+   }
+
+   getgenv().SilentAimSettings = SilentAimSettings
+   local MainFileName = "UniversalSilentAim"
+   local SelectedFile, FileToSave = "", ""
+
+   local Camera = workspace.CurrentCamera
+   local Players = game:GetService("Players")
+   local RunService = game:GetService("RunService")
+   local GuiService = game:GetService("GuiService")
+   local UserInputService = game:GetService("UserInputService")
+   local HttpService = game:GetService("HttpService")
+
+   local LocalPlayer = Players.LocalPlayer
+   local Mouse = LocalPlayer:GetMouse()
+
+   local GetPlayers = Players.GetPlayers
+   local WorldToScreen = Camera.WorldToScreenPoint
+   local WorldToViewportPoint = Camera.WorldToViewportPoint
+   local GetPartsObscuringTarget = Camera.GetPartsObscuringTarget
+   local FindFirstChild = game.FindFirstChild
+   local RenderStepped = RunService.RenderStepped
+   local GetMouseLocation = UserInputService.GetMouseLocation
+
+   local resume = coroutine.resume 
+   local create = coroutine.create
+
+   local ValidTargetParts = {"Head", "HumanoidRootPart"}
+   local PredictionAmount = 0.165
+
+   local mouse_box = Drawing.new("Square")
+   mouse_box.Visible = true 
+   mouse_box.ZIndex = 999 
+   mouse_box.Color = Color3.fromRGB(54, 57, 241)
+   mouse_box.Thickness = 20 
+   mouse_box.Size = Vector2.new(20, 20)
+   mouse_box.Filled = true 
+
+   local fov_circle = Drawing.new("Circle")
+   fov_circle.Thickness = 1
+   fov_circle.NumSides = 100
+   fov_circle.Radius = 180
+   fov_circle.Filled = false
+   fov_circle.Visible = false
+   fov_circle.ZIndex = 999
+   fov_circle.Transparency = 1
+   fov_circle.Color = Color3.fromRGB(54, 57, 241)
+
+   local ExpectedArguments = {
+       FindPartOnRayWithIgnoreList = {ArgCountRequired = 3, Args = {"Instance", "Ray", "table", "boolean", "boolean"}},
+       FindPartOnRayWithWhitelist = {ArgCountRequired = 3, Args = {"Instance", "Ray", "table", "boolean"}},
+       FindPartOnRay = {ArgCountRequired = 2, Args = {"Instance", "Ray", "Instance", "boolean", "boolean"}},
+       Raycast = {ArgCountRequired = 3, Args = {"Instance", "Vector3", "Vector3", "RaycastParams"}}
+   }
+
+   local function CalculateChance(Percentage)
+       Percentage = math.floor(Percentage)
+       local chance = math.floor(Random.new().NextNumber(Random.new(), 0, 1) * 100) / 100
+       return chance <= Percentage / 100
+   end
+
+   do 
+       if not isfolder(MainFileName) then makefolder(MainFileName) end
+       if not isfolder(string.format("%s/%s", MainFileName, tostring(game.PlaceId))) then 
+           makefolder(string.format("%s/%s", MainFileName, tostring(game.PlaceId)))
+       end
+   end
+
+   local Files = listfiles(string.format("%s/%s", "UniversalSilentAim", tostring(game.PlaceId)))
+
+   local function GetFiles()
+       local out = {}
+       for i = 1, #Files do
+           local file = Files[i]
+           if file:sub(-4) == '.lua' then
+               local pos = file:find('.lua', 1, true)
+               local start = pos
+               local char = file:sub(pos, pos)
+               while char ~= '/' and char ~= '\\' and char ~= '' do
+                   pos = pos - 1
+                   char = file:sub(pos, pos)
+               end
+               if char == '/' or char == '\\' then
+                   table.insert(out, file:sub(pos + 1, start - 1))
+               end
+           end
+       end
+       return out
+   end
+
+   local function UpdateFile(FileName)
+       writefile(string.format("%s/%s/%s.lua", MainFileName, tostring(game.PlaceId), FileName), HttpService:JSONEncode(SilentAimSettings))
+   end
+
+   local function LoadFile(FileName)
+       local File = string.format("%s/%s/%s.lua", MainFileName, tostring(game.PlaceId), FileName)
+       local ConfigData = HttpService:JSONDecode(readfile(File))
+       for Index, Value in next, ConfigData do
+           SilentAimSettings[Index] = Value
+       end
+   end
+
+   local function getPositionOnScreen(Vector)
+       local Vec3, OnScreen = WorldToScreen(Camera, Vector)
+       return Vector2.new(Vec3.X, Vec3.Y), OnScreen
+   end
+
+   local function ValidateArguments(Args, RayMethod)
+       local Matches = 0
+       if #Args < RayMethod.ArgCountRequired then return false end
+       for Pos, Argument in next, Args do
+           if typeof(Argument) == RayMethod.Args[Pos] then Matches = Matches + 1 end
+       end
+       return Matches >= RayMethod.ArgCountRequired
+   end
+
+   local function getDirection(Origin, Position)
+       return (Position - Origin).Unit * 1000
+   end
+
+   local function getMousePosition()
+       return GetMouseLocation(UserInputService)
+   end
+
+   local function IsPlayerVisible(Player)
+       local PlayerCharacter = Player.Character
+       local LocalPlayerCharacter = LocalPlayer.Character
+       if not (PlayerCharacter or LocalPlayerCharacter) then return end 
+       local PlayerRoot = FindFirstChild(PlayerCharacter, Options.TargetPart.Value) or FindFirstChild(PlayerCharacter, "HumanoidRootPart")
+       if not PlayerRoot then return end 
+       local CastPoints, IgnoreList = {PlayerRoot.Position, LocalPlayerCharacter, PlayerCharacter}, {LocalPlayerCharacter, PlayerCharacter}
+       local ObscuringObjects = #GetPartsObscuringTarget(Camera, CastPoints, IgnoreList)
+       return ObscuringObjects == 0
+   end
+
+   local function getClosestPlayer()
+       if not Options.TargetPart.Value then return end
+       local Closest, DistanceToMouse
+       for _, Player in next, GetPlayers(Players) do
+           if Player == LocalPlayer then continue end
+           if Toggles.TeamCheck.Value and Player.Team == LocalPlayer.Team then continue end
+           local Character = Player.Character
+           if not Character then continue end
+           if Toggles.VisibleCheck.Value and not IsPlayerVisible(Player) then continue end
+           local HumanoidRootPart = FindFirstChild(Character, "HumanoidRootPart")
+           local Humanoid = FindFirstChild(Character, "Humanoid")
+           if not HumanoidRootPart or not Humanoid or (Humanoid and Humanoid.Health <= 0) then continue end
+           local ScreenPosition, OnScreen = getPositionOnScreen(HumanoidRootPart.Position)
+           if not OnScreen then continue end
+           local Distance = (getMousePosition() - ScreenPosition).Magnitude
+           if Distance <= (DistanceToMouse or Options.Radius.Value or 2000) then
+               Closest = ((Options.TargetPart.Value == "Random" and Character[ValidTargetParts[math.random(1, #ValidTargetParts)]]) or Character[Options.TargetPart.Value])
+               DistanceToMouse = Distance
+           end
+       end
+       return Closest
+   end
+
+   local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/violin-suzutsuki/LinoriaLib/main/Library.lua"))()
+   Library:SetWatermark("github.com/Averiias")
+
+   local Window = Library:CreateWindow({Title = 'Universal Silent Aim', Center = true, AutoShow = true, TabPadding = 8, MenuFadeTime = 0.2})
+   local GeneralTab = Window:AddTab("General")
+   local MainBOX = GeneralTab:AddLeftTabbox("Main") do
+       local Main = MainBOX:AddTab("Main")
+       Main:AddToggle("aim_Enabled", {Text = "Enabled"}):AddKeyPicker("aim_Enabled_KeyPicker", {Default = "RightAlt", SyncToggleState = true, Mode = "Toggle", Text = "Enabled", NoUI = false})
+       Options.aim_Enabled_KeyPicker:OnClick(function()
+           SilentAimSettings.Enabled = not SilentAimSettings.Enabled
+           Toggles.aim_Enabled.Value = SilentAimSettings.Enabled
+           Toggles.aim_Enabled:SetValue(SilentAimSettings.Enabled)
+           mouse_box.Visible = SilentAimSettings.Enabled
+       end)
+       Main:AddToggle("TeamCheck", {Text = "Team Check", Default = SilentAimSettings.TeamCheck}):OnChanged(function() SilentAimSettings.TeamCheck = Toggles.TeamCheck.Value end)
+       Main:AddToggle("VisibleCheck", {Text = "Visible Check", Default = SilentAimSettings.VisibleCheck}):OnChanged(function() SilentAimSettings.VisibleCheck = Toggles.VisibleCheck.Value end)
+       Main:AddDropdown("TargetPart", {AllowNull = true, Text = "Target Part", Default = SilentAimSettings.TargetPart, Values = {"Head", "HumanoidRootPart", "Random"}}):OnChanged(function() SilentAimSettings.TargetPart = Options.TargetPart.Value end)
+       Main:AddDropdown("Method", {AllowNull = true, Text = "Silent Aim Method", Default = SilentAimSettings.SilentAimMethod, Values = {"Raycast","FindPartOnRay","FindPartOnRayWithWhitelist","FindPartOnRayWithIgnoreList","Mouse.Hit/Target"}}):OnChanged(function() SilentAimSettings.SilentAimMethod = Options.Method.Value end)
+       Main:AddSlider('HitChance', {Text = 'Hit chance', Default = 100, Min = 0, Max = 100, Rounding = 1, Compact = false})
+       Options.HitChance:OnChanged(function() SilentAimSettings.HitChance = Options.HitChance.Value end)
+   end
+
+   local MiscellaneousBOX = GeneralTab:AddLeftTabbox("Miscellaneous")
+   local FieldOfViewBOX = GeneralTab:AddLeftTabbox("Field Of View") do
+       local Main = FieldOfViewBOX:AddTab("Visuals")
+       Main:AddToggle("Visible", {Text = "Show FOV Circle"}):AddColorPicker("Color", {Default = Color3.fromRGB(54, 57, 241)}):OnChanged(function() fov_circle.Visible = Toggles.Visible.Value SilentAimSettings.FOVVisible = Toggles.Visible.Value end)
+       Main:AddSlider("Radius", {Text = "FOV Circle Radius", Min = 0, Max = 360, Default = 130, Rounding = 0}):OnChanged(function() fov_circle.Radius = Options.Radius.Value SilentAimSettings.FOVRadius = Options.Radius.Value end)
+       Main:AddToggle("MousePosition", {Text = "Show Silent Aim Target"}):AddColorPicker("MouseVisualizeColor", {Default = Color3.fromRGB(54, 57, 241)}):OnChanged(function() mouse_box.Visible = Toggles.MousePosition.Value SilentAimSettings.ShowSilentAimTarget = Toggles.MousePosition.Value end)
+       local PredictionTab = MiscellaneousBOX:AddTab("Prediction")
+       PredictionTab:AddToggle("Prediction", {Text = "Mouse.Hit/Target Prediction"}):OnChanged(function() Toggles.Prediction.Value = Toggles.Prediction.Value SilentAimSettings.MouseHitPrediction = Toggles.Prediction.Value end)
+       PredictionTab:AddSlider("Amount", {Text = "Prediction Amount", Min = 0.165, Max = 1, Default = 0.165, Rounding = 3}):OnChanged(function() PredictionAmount = Options.Amount.Value SilentAimSettings.MouseHitPredictionAmount = Options.Amount.Value end)
+   end
+
+   local CreateConfigurationBOX = GeneralTab:AddRightTabbox("Create Configuration") do 
+       local Main = CreateConfigurationBOX:AddTab("Create Configuration")
+       Main:AddInput("CreateConfigTextBox", {Default = "", Numeric = false, Finished = false, Text = "Create Configuration to Create", Placeholder = "File Name here"}):OnChanged(function() if Options.CreateConfigTextBox.Value and Options.CreateConfigTextBox.Value ~= "" then FileToSave = Options.CreateConfigTextBox.Value end end)
+       Main:AddButton("Create Configuration File", function() if FileToSave ~= "" and FileToSave ~= nil then UpdateFile(FileToSave) end end)
+   end
+
+   local SaveConfigurationBOX = GeneralTab:AddRightTabbox("Save Configuration") do 
+       local Main = SaveConfigurationBOX:AddTab("Save Configuration")
+       Main:AddDropdown("SaveConfigurationDropdown", {AllowNull = true, Values = GetFiles(), Text = "Choose Configuration to Save"})
+       Main:AddButton("Save Configuration", function() if Options.SaveConfigurationDropdown.Value then UpdateFile(Options.SaveConfigurationDropdown.Value) end end)
+   end
+
+   local LoadConfigurationBOX = GeneralTab:AddRightTabbox("Load Configuration") do 
+       local Main = LoadConfigurationBOX:AddTab("Load Configuration")
+       Main:AddDropdown("LoadConfigurationDropdown", {AllowNull = true, Values = GetFiles(), Text = "Choose Configuration to Load"})
+       Main:AddButton("Load Configuration", function()
+           if table.find(GetFiles(), Options.LoadConfigurationDropdown.Value) then
+               LoadFile(Options.LoadConfigurationDropdown.Value)
+               Toggles.TeamCheck:SetValue(SilentAimSettings.TeamCheck)
+               Toggles.VisibleCheck:SetValue(SilentAimSettings.VisibleCheck)
+               Options.TargetPart:SetValue(SilentAimSettings.TargetPart)
+               Options.Method:SetValue(SilentAimSettings.SilentAimMethod)
+               Toggles.Visible:SetValue(SilentAimSettings.FOVVisible)
+               Options.Radius:SetValue(SilentAimSettings.FOVRadius)
+               Toggles.MousePosition:SetValue(SilentAimSettings.ShowSilentAimTarget)
+               Toggles.Prediction:SetValue(SilentAimSettings.MouseHitPrediction)
+               Options.Amount:SetValue(SilentAimSettings.MouseHitPredictionAmount)
+               Options.HitChance:SetValue(SilentAimSettings.HitChance)
+           end
+       end)
+   end
+
+   resume(create(function()
+       RenderStepped:Connect(function()
+           if Toggles.MousePosition.Value and Toggles.aim_Enabled.Value then
+               if getClosestPlayer() then 
+                   local Root = getClosestPlayer().Parent.PrimaryPart or getClosestPlayer()
+                   local RootToViewportPoint, IsOnScreen = WorldToViewportPoint(Camera, Root.Position)
+                   mouse_box.Visible = IsOnScreen
+                   mouse_box.Position = Vector2.new(RootToViewportPoint.X, RootToViewportPoint.Y)
+               else 
+                   mouse_box.Visible = false 
+                   mouse_box.Position = Vector2.new()
+               end
+           end
+           if Toggles.Visible.Value then 
+               fov_circle.Visible = Toggles.Visible.Value
+               fov_circle.Color = Options.Color.Value
+               fov_circle.Position = getMousePosition()
+           end
+       end)
+   end))
+
+   local oldNamecall
+   oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(...)
+       local Method = getnamecallmethod()
+       local Arguments = {...}
+       local self = Arguments[1]
+       local chance = CalculateChance(SilentAimSettings.HitChance)
+       if Toggles.aim_Enabled.Value and self == workspace and not checkcaller() and chance == true then
+           if Method == "FindPartOnRayWithIgnoreList" and Options.Method.Value == Method then
+               if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRayWithIgnoreList) then
+                   local A_Ray = Arguments[2]
+                   local HitPart = getClosestPlayer()
+                   if HitPart then
+                       local Origin = A_Ray.Origin
+                       Arguments[2] = Ray.new(Origin, getDirection(Origin, HitPart.Position))
+                       return oldNamecall(unpack(Arguments))
+                   end
+               end
+           elseif Method == "FindPartOnRayWithWhitelist" and Options.Method.Value == Method then
+               if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRayWithWhitelist) then
+                   local A_Ray = Arguments[2]
+                   local HitPart = getClosestPlayer()
+                   if HitPart then
+                       local Origin = A_Ray.Origin
+                       Arguments[2] = Ray.new(Origin, getDirection(Origin, HitPart.Position))
+                       return oldNamecall(unpack(Arguments))
+                   end
+               end
+           elseif (Method == "FindPartOnRay" or Method == "findPartOnRay") and Options.Method.Value:lower() == Method:lower() then
+               if ValidateArguments(Arguments, ExpectedArguments.FindPartOnRay) then
+                   local A_Ray = Arguments[2]
+                   local HitPart = getClosestPlayer()
+                   if HitPart then
+                       local Origin = A_Ray.Origin
+                       Arguments[2] = Ray.new(Origin, getDirection(Origin, HitPart.Position))
+                       return oldNamecall(unpack(Arguments))
+                   end
+               end
+           elseif Method == "Raycast" and Options.Method.Value == Method then
+               if ValidateArguments(Arguments, ExpectedArguments.Raycast) then
+                   local A_Origin = Arguments[2]
+                   local HitPart = getClosestPlayer()
+                   if HitPart then
+                       Arguments[3] = getDirection(A_Origin, HitPart.Position)
+                       return oldNamecall(unpack(Arguments))
+                   end
+               end
+           end
+       end
+       return oldNamecall(...)
+   end))
+
+   local oldIndex = nil 
+   oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, Index)
+       if self == Mouse and not checkcaller() and Toggles.aim_Enabled.Value and Options.Method.Value == "Mouse.Hit/Target" and getClosestPlayer() then
+           local HitPart = getClosestPlayer()
+           if Index == "Target" or Index == "target" then 
+               return HitPart
+           elseif Index == "Hit" or Index == "hit" then 
+               return ((Toggles.Prediction.Value and (HitPart.CFrame + (HitPart.Velocity * PredictionAmount))) or (not Toggles.Prediction.Value and HitPart.CFrame))
+           elseif Index == "X" or Index == "x" then return self.X 
+           elseif Index == "Y" or Index == "y" then return self.Y 
+           elseif Index == "UnitRay" then return Ray.new(self.Origin, (self.Hit - self.Origin).Unit)
+           end
+       end
+       return oldIndex(self, Index)
+   end))
+end
+
+--- ─── ABA: TORÇO ─── ---
+
+TorsoTab:CreateSlider({
+   Name = "📐 Tamanho do Torso (Ativos)",
+   Range = {1, 20},
+   Increment = 1,
+   Suffix = "x",
+   CurrentValue = 1,
+   Flag = "TorsoSize",
+   Callback = function(Value)
+      currentSize = Value
+      for _, player in ipairs(game.Players:GetPlayers()) do
+         if player ~= LocalPlayer and activePlayers[player.Name] then
+            aplicarNoTorso(player.Character, player)
+         end
+      end
+   end
+})
+
+TorsoTab:CreateSlider({
+   Name = "👻 Transparência (Ativos)",
+   Range = {0, 100},
+   Increment = 5,
+   Suffix = "%",
+   CurrentValue = 0,
+   Flag = "TorsoTransparency",
+   Callback = function(Value)
+      currentTransparency = Value / 100
+      for _, player in ipairs(game.Players:GetPlayers()) do
+         if player ~= LocalPlayer and activePlayers[player.Name] then
+            aplicarNoTorso(player.Character, player)
+         end
+      end
+   end
+})
+
+--- ─── ABA: JOGADORES ─── ---
+
+PlayerDropdown = PlayersTab:CreateDropdown({
+   Name = "🔍 Selecionar Jogadores",
+   Options = obterNomesDosJogadores(),
+   CurrentOption = {}, 
+   MultipleOptions = true,
+   Flag = "DropdownPlayers",
+   Callback = function(Options)
+      selectedPlayers = Options
+   end
+})
+
+PlayersTab:CreateButton({
+   Name = "✅ Ativar Efeito nos Selecionados",
+   Callback = function()
+      for _, name in ipairs(selectedPlayers) do
+         activePlayers[name] = true
+         local targetPlayer = game.Players:FindFirstChild(name)
+         if targetPlayer and targetPlayer.Character then
+            aplicarNoTorso(targetPlayer.Character, targetPlayer)
+         end
+      end
+   end
+})
+
+PlayersTab:CreateButton({
+   Name = "❌ Desativar Efeito nos Selecionados",
+   Callback = function()
+      for _, name in ipairs(selectedPlayers) do
+         activePlayers[name] = false
+         local targetPlayer = game.Players:FindFirstChild(name)
+         if targetPlayer and targetPlayer.Character then
+            resetarTorso(targetPlayer.Character, targetPlayer)
+         end
+      end
+   end
+})
+
+-- Novo Botão Adicionado aqui para executar a função que criamos acima!
+PlayersTab:CreateButton({
+   Name = "🎯 Ativar Silent Aim (Aimbot)",
+   Callback = function()
+      executarSilentAim()
+   end
+})
+
+--- ─── ABA: VISUAL (ESP) ─── ---
+
+EspTab:CreateToggle({
+   Name = "🟢 Ativar Silhueta através da Parede (ESP)",
+   CurrentValue = false,
+   Flag = "EspToggle",
+   Callback = function(Value)
+      espEnabled = Value
+      for _, itens in pairs(espHighlights) do
+         if itens then 
+            if itens.Highlight then itens.Highlight.Enabled = Value end
+            if itens.Billboard then itens.Billboard.Enabled = Value end
+         end
+      end
+   end
+})
+
+EspTab:CreateColorPicker({
+   Name = "🎨 Cor do Contorno (ESP)",
+   Color = Color3.fromRGB(0, 255, 0),
+   Flag = "EspColorPicker",
+   Callback = function(Value)
+      espColor = Value
+      for _, itens in pairs(espHighlights) do
+         if itens and itens.Highlight then itens.Highlight.OutlineColor = Value end
+      end
+   end
+})
+
+--- ─── ABA: DESTRUIÇÃO ─── ---
+
+DestructTab:CreateButton({
+   Name = "🪄 Pegar Ferramenta 'Delete'",
+   Callback = function()
+      local backpack = LocalPlayer:FindFirstChild("Backpack")
+      local char = LocalPlayer.Character
+      if backpack and (backpack:FindFirstChild("Delete") or (char and char:FindFirstChild("Delete"))) then
+         return
+      end
+      
+      local ferramenta = Instance.new("Tool")
+      ferramenta.Name = "Delete"
+      ferramenta.RequiresHandle = false
+      
+      if not highlightDeletar then
+         highlightDeletar = Instance.new("Highlight")
+         highlightDeletar.FillColor = Color3.fromRGB(255, 0, 0)
+         highlightDeletar.FillTransparency = 0.5
+         highlightDeletar.OutlineColor = Color3.fromRGB(255, 0, 0)
+         highlightDeletar.OutlineTransparency = 0
+         highlightDeletar.Parent = game:GetService("CoreGui")
+      end
+      
+      ferramenta.Equipped:Connect(function(mouse)
+         if not mouse then return end
+         
+         toolConexaoMouse = game:GetService("RunService").RenderStepped:Connect(function()
+            local alvo = mouse.Target
+            if alvo and alvo:IsA("BasePart") and not alvo:IsDescendantOf(char) and not alvo.Parent:FindFirstChild("Humanoid") and not ehChao(alvo) then
+               highlightDeletar.Adornee = alvo
+               highlightDeletar.Enabled = true
+            else
+               highlightDeletar.Enabled = false
+            end
+         end)
+         
+         mouse.Button1Down:Connect(function()
+            local alvo = mouse.Target
+            if alvo and alvo:IsA("BasePart") and not alvo:IsDescendantOf(char) and not alvo.Parent:FindFirstChild("Humanoid") then
+               if not ehChao(alvo) then
+                  highlightDeletar.Enabled = false
+                  table.insert(deletedObjects, {Inst = alvo, ParentObj = alvo.Parent})
+                  alvo.Parent = nil
+                  BotaoDesfazer.Visible = true
+               end
+            end
+         end)
+      end)
+      
+      ferramenta.Unequipped:Connect(function()
+         if toolConexaoMouse then
+            toolConexaoMouse:Disconnect()
+            toolConexaoMouse = nil
+         end
+         if highlightDeletar then
+            highlightDeletar.Enabled = false
+         end
+      end)
+      
+      ferramenta.Parent = backpack
+   end
+})
+
+DestructTab:CreateButton({
+   Name = "♻️ Restaurar Tudo que foi Deletado",
+   Callback = function()
+      for _, data in ipairs(deletedObjects) do
+         if data.Inst and data.ParentObj then
+            data.Inst.Parent = data.ParentObj
+         end
+      end
+      deletedObjects = {}
+      BotaoDesfazer.Visible = false
+   end
+})
+
+--- ─── ABA: UTILIDADES ─── ---
+
+UtilsTab:CreateSlider({
+   Name = "⚡ Velocidade de Corrida (WalkSpeed)",
+   Range = {16, 23}, 
+   Increment = 1,
+   Suffix = " studs",
+   CurrentValue = 16,
+   Flag = "WalkSpeedSlider",
+   Callback = function(Value)
+      currentWalkSpeed = Value
+      if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Humanoid") then
+         LocalPlayer.Character.Humanoid.WalkSpeed = Value
+      end
+   end
+})
+
+UtilsTab:CreateToggle({
+   Name = "⏱️ Interação Instantânea (E)",
+   CurrentValue = true,
+   Flag = "InstantInteract",
+   Callback = function(Value)
+      instantInteractEnabled = Value
+      if not Value then
+         for prompt, duration in pairs(originalPromptDurations) do
+            if prompt and prompt:IsDescendantOf(game) then
+               prompt.HoldDuration = duration
+            end
+         end
+      end
+   end
+})
+
+local ProximityPromptService = game:GetService("ProximityPromptService")
+
+ProximityPromptService.PromptShown:Connect(function(prompt)
+   if instantInteractEnabled then
+      if not originalPromptDurations[prompt] then
+         originalPromptDurations[prompt] = prompt.HoldDuration
+      end
+      prompt.HoldDuration = 0
+   end
+end)
